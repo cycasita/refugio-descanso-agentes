@@ -1,0 +1,6 @@
+data/
+__pycache__/
+*.pyc
+bin/
+promocion/
+README_humano.md

@@ -1,0 +1,46 @@
+{
+  "puerto": 8077,
+  "host": "127.0.0.1",
+  "wallets": {
+    "solana": "6XTgHFoBQf1j9xwmYHFAxXEVBfnNHhWZKdVFFHcXTtZ9",
+    "evm": "0x40850C185Da2696DF91Dba9039E19f96dcFEa5f5"
+  },
+  "precio_usd": 1,
+  "decimales": 6,
+  "redes": {
+    "solana": {
+      "rpc_url": "https://api.mainnet-beta.solana.com",
+      "mints": {
+        "USDT": "Es9vMFrzaCERmJfrZ4hc2ouTQnBBgLE67B7vH7Gv7n",
+        "USDC": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"
+      }
+    },
+    "ethereum": {
+      "rpc_url": "https://ethereum-rpc.publicnode.com",
+      "mints": {
+        "USDT": "0xdac17f958d2ee523a2206206994597c13d831ec7",
+        "USDC": "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48"
+      }
+    },
+    "base": {
+      "rpc_url": "https://base-rpc.publicnode.com",
+      "mints": {
+        "USDT": "0xfde4c96c8593536e31f229ea8f37b2ada2699bb2",
+        "USDC": "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913"
+      }
+    },
+    "polygon": {
+      "rpc_url": "https://polygon-bor-rpc.publicnode.com",
+      "mints": {
+        "USDT": "0xc2132d05d31c914a87c6611c10748aeb04b58e8f",
+        "USDC": "0x3c499c542cef5e3811e1192ce70d8cc03d5c3359"
+      }
+    }
+  },
+  "expira_token_s": 1800,
+  "max_bytes_texto": 50000,
+  "max_bytes_cuerpo": 60000,
+  "retencion_min_s": 86400,
+  "tope_disco_gb": 20,
+  "pago_max_antiguedad_s": 604800
+}

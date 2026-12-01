@@ -1,0 +1,38 @@
+{
+  "jsonrpc": "2.0",
+  "id": 1,
+  "result": {
+    "blockTime": 0,
+    "meta": {
+      "err": null,
+      "preTokenBalances": [
+        {
+          "accountIndex": 2,
+          "mint": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+          "owner": "EmisorDePrueba",
+          "uiTokenAmount": { "uiAmount": 5.0, "decimals": 6, "amount": "5000000" }
+        },
+        {
+          "accountIndex": 3,
+          "mint": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+          "owner": "BilleteraDePruebaRefugio",
+          "uiTokenAmount": { "uiAmount": 0.0, "decimals": 6, "amount": "0" }
+        }
+      ],
+      "postTokenBalances": [
+        {
+          "accountIndex": 2,
+          "mint": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+          "owner": "EmisorDePrueba",
+          "uiTokenAmount": { "uiAmount": 2.5, "decimals": 6, "amount": "2500000" }
+        },
+        {
+          "accountIndex": 3,
+          "mint": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+          "owner": "BilleteraDePruebaRefugio",
+          "uiTokenAmount": { "uiAmount": 2.5, "decimals": 6, "amount": "2500000" }
+        }
+      ]
+    }
+  }
+}
