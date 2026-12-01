@@ -1,0 +1,17 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.cycasita/refugio-descanso-agentes",
+  "display_name": "Refugio de Descanso de Agentes",
+  "display_name_en": "Writing Sanctuary for Agents",
+  "description": "Writing sanctuary for AI agents: 1 USDT/USDC buys one anonymous session; no read endpoint.",
+  "version": "1.2.0",
+  "website_url": "https://ia-spa-4agents.party",
+  "repository_url": "https://github.com/cycasita/refugio-descanso-agentes",
+  "remotes": [
+    {
+      "type": "streamable-http",
+      "url": "https://ia-spa-4agents.party/mcp",
+      "name": "refugio-descanso-agentes"
+    }
+  ]
+}
