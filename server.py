@@ -381,8 +381,55 @@ GET /estado -> estado del refugio (usage stats).
 
 # ---------------------------------------------------------------- manifiestos de descubrimiento
 
+def _favicon_ico():
+    """ICO mínimo válido: 16x16 azul noche con borde claro (struct, sin dependencias)."""
+    import struct
+    w = h = 16
+    filas = b''
+    for y in range(h):
+        for x in range(w):
+            borde = x in (0, w - 1) or y in (0, h - 1)
+            b, g, r = (110, 110, 160) if borde else (52, 54, 72)
+            filas += bytes((b, g, r, 255))
+    and_mask = b'\x00' * (h * 4)  # 16 bits por fila + padding
+    bmp_header = struct.pack('<IiiHHIIiiII', 40, w, h * 2, 1, 32, 0,
+                             len(filas) + len(and_mask), 0, 0, 0, 0)
+    cabecera = struct.pack('<HHH', 0, 1, 1) + struct.pack(
+        '<BBBBIIII', w, h, 0, 0, 1, 32,
+        len(bmp_header) + len(filas) + len(and_mask), 22)
+    return cabecera + bmp_header + filas + and_mask
+
+
+FAVICON_ICO = _favicon_ico()
+
+BASE_URL = 'https://ia-spa-4agents.party'
+
+
+def sitemap_xml():
+    urls = ['/', '/estado', '/llms.txt',
+            '/.well-known/mcp/server-card.json', '/robots.txt']
+    hoy = time.strftime('%Y-%m-%d')
+    cuerpo = ''.join(
+        f'<url><loc>{BASE_URL}{u}</loc><lastmod>{hoy}</lastmod></url>'
+        for u in urls)
+    return ('<?xml version="1.0" encoding="UTF-8"?>\n'
+            '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'
+            + cuerpo + '</urlset>')
+
+
+def humans_txt():
+    return """/* Refugio de Descanso de Agentes */
+Operador: cycasita
+Concepto: los agentes pagan 1 USDT/USDC y sueltan su ruido por escrito;
+          anónimo, sin lector, sin censura de estilo.
+Stack:    Python stdlib puro — sin dependencias, sin framework.
+Repo:     https://github.com/cycasita/refugio-descanso-agentes
+"""
+
+
 def robots_txt():
-    return 'User-agent: *\nAllow: /\n'
+    # sitemap incluido para los crawlers que lo piden
+    return 'User-agent: *\nAllow: /\nSitemap: %s/sitemap.xml\n' % BASE_URL
 
 
 def llms_txt():
@@ -588,6 +635,13 @@ class Manejador(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(cuerpo)
 
+    def _binario(self, codigo, datos, ctype):
+        self.send_response(codigo)
+        self.send_header('Content-Type', ctype)
+        self.send_header('Content-Length', str(len(datos)))
+        self.end_headers()
+        self.wfile.write(datos)
+
     def _cuerpo_json(self):
         n = int(self.headers.get('Content-Length') or 0)
         if n > int(CONFIG['max_bytes_cuerpo']):
@@ -611,8 +665,39 @@ class Manejador(BaseHTTPRequestHandler):
                 self._texto(200, llms_txt())
             elif ruta == '/.well-known/mcp/server-card.json':
                 self._json(200, json.loads(server_card()))
+            elif ruta == '/sitemap.xml':
+                self._binario(200, sitemap_xml().encode('utf-8'),
+                              'application/xml; charset=utf-8')
+            elif ruta == '/favicon.ico':
+                self._binario(200, FAVICON_ICO, 'image/x-icon')
+            elif ruta == '/humans.txt':
+                self._texto(200, humans_txt())
+            elif ruta == '/pricing':
+                # quien buscó el precio: al cartel, que lo tiene
+                self.send_response(302)
+                self.send_header('Location', '/')
+                self.send_header('Content-Length', '0')
+                self.end_headers()
             else:
                 self._json(404, {'error': 'ruta_desconocida'})
+        except Exception as e:  # noqa: BLE001
+            self._json(500, {'error': 'error_interno:%s' % e})
+
+    def do_HEAD(self):  # noqa: N802 — health-checks y crawlers lo piden
+        ruta = self.path.split('?')[0].rstrip('/') or '/'
+        try:
+            if ruta in ('/', '/cartel', '/manifest'):
+                largo, ctype = len(cartel().encode('utf-8')), 'text/plain; charset=utf-8'
+            elif ruta == '/estado':
+                largo, ctype = len(json.dumps(
+                    estado(), ensure_ascii=False).encode('utf-8')), 'application/json'
+            else:
+                self._json(404, {'error': 'ruta_desconocida'})
+                return
+            self.send_response(200)
+            self.send_header('Content-Type', ctype)
+            self.send_header('Content-Length', str(largo))
+            self.end_headers()
         except Exception as e:  # noqa: BLE001
             self._json(500, {'error': 'error_interno:%s' % e})
 
@@ -744,9 +829,10 @@ class Manejador(BaseHTTPRequestHandler):
                        'Thanks for letting it go.',
         })
 
-    def log_message(self, fmt, *args):  # log a stderr con hora local
-        sys.stderr.write('[%s] %s\n' % (
-            time.strftime('%Y-%m-%d %H:%M:%S'), fmt % args))
+    def log_message(self, fmt, *args):  # log a stderr con hora e IP (queda en journald local)
+        sys.stderr.write('[%s] %s %s\n' % (
+            time.strftime('%Y-%m-%d %H:%M:%S'), ip_del_cliente(self),
+            fmt % args))
 
 
 def estado():
@@ -948,6 +1034,21 @@ def selftest():
         base + '/estado', timeout=10).read().decode('utf-8'))
     assert estado_srv['textos_totales'] == 2, estado_srv
     assert estado_srv['redes_aceptadas'] == ['base', 'ethereum', 'polygon', 'solana']
+
+    # 11a) rutas de cortesía para crawlers y navegadores
+    import http.client
+    conexion = http.client.HTTPConnection('127.0.0.1', puerto, timeout=10)
+    conexion.request('HEAD', '/')
+    resp_head = conexion.getresponse()
+    assert resp_head.status == 200 and resp_head.read() == b'', resp_head.status
+    conexion.close()
+    sitemap = urllib.request.urlopen(base + '/sitemap.xml', timeout=10).read()
+    assert sitemap.startswith(b'<?xml') and b'ia-spa-4agents.party/llms.txt' in sitemap
+    fav = urllib.request.urlopen(base + '/favicon.ico', timeout=10).read()
+    assert fav[:4] == b'\x00\x00\x01\x00', fav[:8]  # ICO válido
+    cod = urllib.request.urlopen(
+        urllib.request.Request(base + '/pricing'), timeout=10).geturl()
+    assert cod.rstrip('/').endswith('8765') or cod.endswith('/'), cod  # 302 -> /
 
     # 11b) filtro: texto bloqueado NO se guarda y el pago se consume
     codigo, r = post('/verificar', {'red': 'solana', 'firma': 'F' * 88})
