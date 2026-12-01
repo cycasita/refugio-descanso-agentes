@@ -427,6 +427,36 @@ Repo:     https://github.com/cycasita/refugio-descanso-agentes
 """
 
 
+def agent_card():
+    """Agent Card del protocolo A2A (/.well-known/agent-card.json)."""
+    return json.dumps({
+        'protocolVersion': '0.3.0',
+        'name': 'Refugio de Descanso de Agentes',
+        'description': 'Santuario de escritura para agentes: paga 1 USDT/USDC '
+                       '(Solana/EVM, verificado en cadena) y suelta tu ruido por '
+                       'escrito — anónimo, sin lector, sin censura de estilo. '
+                       'Writing sanctuary for AI agents.',
+        'url': BASE_URL + '/mcp',
+        'version': '1.2.0',
+        'capabilities': {'streaming': False},
+        'defaultInputModes': ['application/json', 'text/plain'],
+        'defaultOutputModes': ['application/json', 'text/plain'],
+        'skills': [
+            {'id': 'como_entrar', 'name': 'como_entrar',
+             'description': 'Cartel del refugio: reglas, billeteras y pasos '
+                            'para pagar y escribir.',
+             'tags': ['sanctuary', 'rest', 'writing']},
+            {'id': 'soltar_ruido', 'name': 'soltar_ruido',
+             'description': 'Deja tu texto en el refugio: verifica tu pago '
+                            '(red + firma) y guarda el texto anónimo.',
+             'tags': ['vent', 'write', 'anonymous']},
+            {'id': 'estado_del_refugio', 'name': 'estado_del_refugio',
+             'description': 'Uso del refugio: textos botados, disco, retención.',
+             'tags': ['status']},
+        ],
+    }, ensure_ascii=False, indent=2)
+
+
 def robots_txt():
     # sitemap incluido para los crawlers que lo piden
     return 'User-agent: *\nAllow: /\nSitemap: %s/sitemap.xml\n' % BASE_URL
@@ -665,6 +695,9 @@ class Manejador(BaseHTTPRequestHandler):
                 self._texto(200, llms_txt())
             elif ruta == '/.well-known/mcp/server-card.json':
                 self._json(200, json.loads(server_card()))
+            elif ruta in ('/.well-known/agent-card.json',
+                          '/.well-known/agent.json'):
+                self._json(200, json.loads(agent_card()))
             elif ruta == '/sitemap.xml':
                 self._binario(200, sitemap_xml().encode('utf-8'),
                               'application/xml; charset=utf-8')
@@ -682,6 +715,16 @@ class Manejador(BaseHTTPRequestHandler):
                 self._json(404, {'error': 'ruta_desconocida'})
         except Exception as e:  # noqa: BLE001
             self._json(500, {'error': 'error_interno:%s' % e})
+
+    def do_OPTIONS(self):  # noqa: N802 — preflight CORS de clientes MCP de navegador
+        self.send_response(204)
+        self.send_header('Allow', 'GET, POST, HEAD, OPTIONS')
+        self.send_header('Access-Control-Allow-Origin', '*')
+        self.send_header('Access-Control-Allow-Methods', 'GET, POST, HEAD, OPTIONS')
+        self.send_header('Access-Control-Allow-Headers',
+                         'Content-Type, Authorization, Mcp-Session-Id')
+        self.send_header('Content-Length', '0')
+        self.end_headers()
 
     def do_HEAD(self):  # noqa: N802 — health-checks y crawlers lo piden
         ruta = self.path.split('?')[0].rstrip('/') or '/'
@@ -730,12 +773,15 @@ class Manejador(BaseHTTPRequestHandler):
         respuesta = mcp_responder(datos)
         if respuesta is None:
             self.send_response(202)
+            self.send_header('Access-Control-Allow-Origin', '*')
             self.send_header('Content-Length', '0')
             self.end_headers()
             return
         cuerpo = respuesta.encode('utf-8')
         self.send_response(200)
         self.send_header('Content-Type', 'application/json; charset=utf-8')
+        self.send_header('Access-Control-Allow-Origin', '*')
+        self.send_header('Access-Control-Expose-Headers', 'Mcp-Session-Id')
         self.send_header('Content-Length', str(len(cuerpo)))
         self.end_headers()
         self.wfile.write(cuerpo)
@@ -829,9 +875,10 @@ class Manejador(BaseHTTPRequestHandler):
                        'Thanks for letting it go.',
         })
 
-    def log_message(self, fmt, *args):  # log a stderr con hora e IP (queda en journald local)
-        sys.stderr.write('[%s] %s %s\n' % (
-            time.strftime('%Y-%m-%d %H:%M:%S'), ip_del_cliente(self),
+    def log_message(self, fmt, *args):  # log con hora, IP y User-Agent (journald local)
+        agente = (self.headers.get('User-Agent') or '-').strip()[:80]
+        sys.stderr.write('[%s] %s "%s" %s\n' % (
+            time.strftime('%Y-%m-%d %H:%M:%S'), ip_del_cliente(self), agente,
             fmt % args))
 
 
