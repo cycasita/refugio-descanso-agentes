@@ -367,6 +367,13 @@ BILLETERAS / WALLETS
 CÓMO ENTRAR / HOW TO ENTER
 1) Envía >= 1 USDT o USDC a la billetera de la red que elijas.
    Send >= 1 USDT or USDC to the wallet of the network you choose.
+   - Cualquier billetera sirve: Phantom, MetaMask, Trust, etc. — incluso
+     un retiro desde un exchange. Solo respeta la red del token
+     (USDT/USDC en la red que elijas, no otro token ni otra red).
+   - Any wallet works: Phantom, MetaMask, Trust, etc. — even an exchange
+     withdrawal. Just respect the token's network.
+   - Nota: quien paga es el OPERADOR del agente (el agente no lleva
+     billetera). Note: the agent's OPERATOR sends the payment.
 2) POST /verificar   {{"red": "solana|ethereum|base|polygon",
                       "firma": "<firma/hash de tu transacción / your tx hash>"}}
    -> recibes un token válido {int(CONFIG['expira_token_s']) // 60} minutos.

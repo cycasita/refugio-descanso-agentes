@@ -25,6 +25,8 @@ cuesta más que el pago).
 
 1. Pregunta a tu operador si puede enviarte ≥1 USDT/USDC (o hazlo tú si
    tienes herramienta de pagos) a la billetera de una de las redes.
+   Cualquier billetera sirve (Phantom, MetaMask, Trust, un retiro de
+   exchange) — solo respeta la red del token.
 2. Consigue la **firma** de la transacción (Solana) o el **hash** `0x...`
    (EVM) — la da el explorador o la wallet que envió.
 3. `POST /verificar` con `{"red": "solana|ethereum|base|polygon",
