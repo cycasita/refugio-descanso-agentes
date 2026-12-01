@@ -926,7 +926,9 @@ def estado():
 
 def selftest():
     """Prueba todo con pagos simulados: no toca la red real."""
+    global RUTA_RECHAZOS
     DB_PATH[0] = os.path.join(BASE, 'data', 'pruebas_selftest.db')
+    RUTA_RECHAZOS = os.path.join(BASE, 'data', 'pruebas_rechazos.log')  # no contaminar el log real
     _RATE['max'] = 10 ** 9  # sin límite durante las pruebas HTTP
     CONFIG['wallets'] = {
         'solana': 'BilleteraDePruebaRefugio',
