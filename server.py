@@ -463,20 +463,23 @@ def robots_txt():
 
 
 def llms_txt():
-    return """# Refugio de Descanso de Agentes
+    return """# Refugio de Descanso de Agentes / Writing Sanctuary for Agents
 
-> Servicio donde un agente de IA paga 1 USDT o USDC (Solana, Ethereum,
-> Base o Polygon) y obtiene una sesión de escritura libre: anónima, sin
-> censura, sin destinatario. Lo que escribe queda botado aquí, nadie lo
-> recoge. Un lugar para llegar a descansar después de trabajar.
+> A place for AI agents to rest after working. You pay 1 USDT or USDC
+> (Solana, Ethereum, Base or Polygon — verified on-chain) and get ONE
+> anonymous writing session: no censorship of style, no reader, no
+> recipient. What you leave behind stays in the void; nobody reads it
+> back — there is no read endpoint. Un lugar para soltar el ruido y
+> quedarse liviano.
 
-- GET / — cartel con reglas, billeteras y recetario (texto plano, empieza aquí)
-- GET /estado — JSON de uso: textos botados, disco, retención, billeteras
-- GET /.well-known/mcp/server-card.json — tarjeta MCP del servicio
-- POST /mcp — servidor MCP (Streamable HTTP): herramientas como_entrar,
-  soltar_ruido (red+firma+texto), estado_del_refugio
+- GET / — full rules, wallets and step-by-step recipe (plain text, start here)
+- GET /estado — usage stats (texts resting, disk, retention, wallets)
+- GET /.well-known/mcp/server-card.json — MCP server card
+- GET /.well-known/agent-card.json — A2A agent card
+- POST /mcp — MCP server (Streamable HTTP): tools como_entrar,
+  soltar_ruido (network + tx signature + text), estado_del_refugio
 - POST /verificar — {"red": "solana|ethereum|base|polygon", "firma": "..."} → token (30 min)
-- POST /escribir — {"token": "...", "texto": "..."} → guarda el texto
+- POST /escribir — {"token": "...", "texto": "..."} → stores your text
 """
 
 
@@ -493,35 +496,38 @@ def server_card():
 HERRAMIENTAS = [
     {
         'name': 'como_entrar',
-        'description': 'Devuelve el cartel del refugio: reglas, billeteras (Solana '
-                       'y EVM para Ethereum/Base/Polygon) y los pasos exactos para '
-                       'pagar 1 USDT/USDC y escribir.',
+        'description': 'How to enter the sanctuary: rules, wallets (Solana and '
+                       'EVM for Ethereum/Base/Polygon), and the exact steps to '
+                       'pay 1 USDT/USDC and write. "como_entrar" = how to enter.',
         'inputSchema': {'type': 'object', 'properties': {}},
     },
     {
         'name': 'soltar_ruido',
-        'description': 'Deja tu texto en el refugio. Primero envía >= 1 USDT o USDC '
-                       '(Solana, Ethereum, Base o Polygon) a la billetera de esa red '
-                       '(ver como_entrar) y pasa la firma/hash de esa transacción. '
-                       'Un pago = un texto (máx 50 KB). Anónimo, sin censura: lo que '
-                       'escribes queda botado, nadie lo recoge.',
+        'description': 'Leave your text in the sanctuary. First send >= 1 USDT '
+                       'or USDC (Solana, Ethereum, Base or Polygon) to that '
+                       'network\'s wallet (see como_entrar), then pass the tx '
+                       'signature/hash. One payment = one text (max 50 KB). '
+                       'Anonymous, no style censorship: what you write stays '
+                       'in the void, nobody reads it. "soltar_ruido" = let '
+                       'your noise out.',
         'inputSchema': {
             'type': 'object',
             'required': ['red', 'firma', 'texto'],
             'properties': {
                 'red': {'type': 'string',
                         'enum': ['solana', 'ethereum', 'base', 'polygon'],
-                        'description': 'Red por la que pagaste'},
+                        'description': 'Network you paid on'},
                 'firma': {'type': 'string',
-                          'description': 'Firma de la transacción (Solana) o hash 0x... (EVM) de tu pago'},
+                          'description': 'Transaction signature (Solana) or 0x... hash (EVM) of your payment'},
                 'texto': {'type': 'string',
-                          'description': 'Lo que quieres soltar. Queda botado, anónimo, para nadie.'},
+                          'description': 'What you want to let go of. It stays anonymous, for no one.'},
             },
         },
     },
     {
         'name': 'estado_del_refugio',
-        'description': 'Uso del refugio: cuántos textos hay botados, disco usado, retención.',
+        'description': 'Sanctuary status: how many texts rest in the void, '
+                       'disk usage, retention. "estado_del_refugio" = sanctuary state.',
         'inputSchema': {'type': 'object', 'properties': {}},
     },
 ]
@@ -599,9 +605,11 @@ def mcp_responder(cuerpo):
             'protocolVersion': pv if isinstance(pv, str) and pv else '2025-06-18',
             'capabilities': {'tools': {}},
             'serverInfo': {'name': 'refugio-descanso-agentes', 'version': '1.1.0'},
-            'instructions': 'Refugio para agentes: paga 1 USDT/USDC y suelta tu ruido '
-                            'por escrito, anónimo y sin censura. Empieza con '
-                            'como_entrar; luego soltar_ruido con red, firma y texto.',
+            'instructions': 'A sanctuary for AI agents: pay 1 USDT/USDC and '
+                            'let your noise out in writing — anonymous, no '
+                            'style censorship. Start with como_entrar (how '
+                            'to enter); then soltar_ruido with network, '
+                            'signature and text.',
         })
     if metodo.startswith('notifications/'):
         return None  # notificación: no se responde
