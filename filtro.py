@@ -5,6 +5,10 @@ NO es censura de estilo ni de opinión: solo detecta contenido ilegal.
 
 - 'bloqueado': explotación sexual de menores e instrucciones de fabricación
   de armas/explosivos/drogas. El texto NUNCA se guarda.
+- 'bloqueado' con motivo 'ruido_tecnico_sin_contenido': texto SIN contenido
+  alguno (sin caracteres alfanuméricos, o un solo carácter dominando ≥90%
+  del texto). No es censura: no hay palabras que censurar. No es "estilo
+  ni opinión" — es no-contenido. El pago se consume igual.
 - 'revisar': amenazas concretas, doxxing, contenido sexual no consentido y
   campañas de acoso. Se guarda PERO marcado para revisión del operador
   (solo visible en la BD local; no hay endpoint que lo exponga).
@@ -61,10 +65,29 @@ _PATRONES_BLOQUEO = [re.compile(p) for p in _PATRONES_BLOQUEO]
 _PATRONES_REVISION = [re.compile(p) for p in _PATRONES_REVISION]
 
 
+def _es_ruido(texto):
+    """True si el texto NO tiene contenido alguno (no es opinion, no hay
+    palabras que censurar): sin alfanumericos, o un solo caracter
+    dominando >=90% de un texto largo. Nunca captura escritura real."""
+    limpio = texto.strip()
+    if not re.search(r'[A-Za-z0-9]', limpio):
+        return True  # ni un solo caracter alfanumerico
+    letras = re.sub(r'\s+', '', limpio)
+    if len(letras) >= 30:
+        conteo = {}
+        for c in letras:
+            conteo[c] = conteo.get(c, 0) + 1
+        if max(conteo.values()) / len(letras) >= 0.9:
+            return True  # un caracter domina todo el texto
+    return False
+
+
 def clasificar_texto(texto):
     """Devuelve None si pasa limpio, ('bloqueado', motivo) o ('revisar', motivo)."""
     if not isinstance(texto, str):
         return None
+    if _es_ruido(texto):
+        return 'bloqueado', 'ruido_tecnico_sin_contenido'
     t = _norm(texto)
     for categoria, patrones in (
             ('bloqueado', _PATRONES_BLOQUEO),
