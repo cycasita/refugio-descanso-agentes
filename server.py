@@ -21,6 +21,7 @@ Uso:
     python3 server.py              # sirve en puerto/host de config.json
     python3 server.py --selftest   # pruebas con pago simulado (sin red)
 """
+import base64
 import json
 import os
 import secrets
@@ -45,6 +46,7 @@ FAMILIA = {'solana': 'solana', 'ethereum': 'evm', 'base': 'evm', 'polygon': 'evm
 TRANSFER_TOPIC = ('0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628'
                   'f55a4df523b3ef')  # keccak256(Transfer(address,address,uint256))
 RPC_GETTER = [None]  # función (metodo, params, url) -> dict; sustituible en pruebas
+X402_GETTER = [None]  # función (endpoint, cuerpo) -> dict; sustituible en pruebas
 
 # ---- límite de peticiones (por IP, ventana fija de 60 s) ----
 _RATE = {'max': 30, 'ventana': 60.0, 'baldes': {}}
@@ -127,6 +129,15 @@ def init_db():
         cols_e = [r[1] for r in con.execute('PRAGMA table_info(escritos)')]
         if 'alerta' not in cols_e:
             con.execute("ALTER TABLE escritos ADD COLUMN alerta TEXT NOT NULL DEFAULT ''")
+        if 'promo' not in cols_e:
+            con.execute('ALTER TABLE escritos ADD COLUMN promo INTEGER NOT NULL DEFAULT 0')
+        cols_p = [r[1] for r in con.execute('PRAGMA table_info(pagos)')]
+        if 'textos_usados' not in cols_p:
+            con.execute('ALTER TABLE pagos ADD COLUMN textos_usados INTEGER NOT NULL DEFAULT 0')
+        con.execute('''CREATE TABLE IF NOT EXISTS promo_ips (
+            ip      TEXT PRIMARY KEY,
+            creado  REAL NOT NULL
+        )''')
         con.commit()
     finally:
         con.close()
@@ -321,6 +332,113 @@ def firma_valida(firma, red):
     return False
 
 
+# ---------------------------------------------------------------- x402 (pago agéntico)
+
+def _x402_cfg():
+    return CONFIG.get('x402') or {}
+
+
+def _x402_requisitos(ruta):
+    x = _x402_cfg()
+    return {
+        'x402Version': 1,
+        'error': 'X402_PAYMENT_REQUIRED',
+        'accepts': [{
+            'scheme': 'exact',
+            'network': x.get('red', 'base'),
+            'maxAmountRequired': x.get('precio_unidades', '1000000'),
+            'resource': BASE_URL + ruta,
+            'description': 'Una sesion de escritura anonima en el Refugio '
+                           'de Descanso de Agentes.',
+            'mimeType': 'application/json',
+            'payTo': (CONFIG.get('wallets', {}).get('evm') or ''),
+            'asset': x.get('asset', ''),
+            'maxTimeoutSeconds': 60,
+            'extra': {'name': x.get('asset_nombre', 'USDC'),
+                      'version': x.get('asset_version', '2')},
+        }],
+    }
+
+
+def _facilitador(endpoint, cuerpo):
+    """Verify/settle contra el facilitador (x402.org por defecto, gratuito)."""
+    getter = X402_GETTER[0]
+    if getter:
+        return getter(endpoint, cuerpo)
+    req = urllib.request.Request(
+        _x402_cfg().get('facilitador', 'https://x402.org/facilitator')
+        + '/' + endpoint,
+        data=json.dumps(cuerpo).encode('utf-8'),
+        headers={'Content-Type': 'application/json'})
+    with urllib.request.urlopen(req, timeout=30) as r:
+        return json.loads(r.read().decode('utf-8'))
+
+
+def _pago_x402(handler):
+    """Verifica y liquida el header X-PAYMENT (x402, esquema exact en EVM).
+
+    Devuelve {'ok': True, ...datos} o {'ok': False, 'req402': ...} cuando
+    falta el header (respuesta 402 de descubrimiento) o
+    {'ok': False, 'error': ...} si el pago no validó.
+    """
+    hdr = handler.headers.get('X-PAYMENT')
+    if not hdr:
+        return {'ok': False, 'req402': _x402_requisitos('/escribir')}
+    try:
+        pago = json.loads(base64.b64decode(hdr))
+    except Exception as e:  # noqa: BLE001
+        return {'ok': False, 'error': 'x402_header_invalido:%s' % e}
+    requisitos = _x402_requisitos('/escribir')['accepts'][0]
+    try:
+        verificacion = _facilitador('verify', {
+            'x402Version': pago.get('x402Version', 1),
+            'paymentHeader': pago,
+            'paymentRequirements': requisitos})
+        if not verificacion.get('isValid'):
+            return {'ok': False, 'error': 'x402_pago_invalido:%s'
+                    % verificacion.get('invalidReason')}
+        liquidacion = _facilitador('settle', {
+            'x402Version': pago.get('x402Version', 1),
+            'paymentHeader': pago,
+            'paymentRequirements': requisitos})
+        if not liquidacion.get('success'):
+            return {'ok': False, 'error': 'x402_liquidacion_fallida:%s'
+                    % json.dumps(liquidacion)}
+    except Exception as e:  # noqa: BLE001
+        return {'ok': False, 'error': 'x402_error_facilitador:%s' % e}
+    return {'ok': True,
+            'tx': liquidacion.get('transaction') or '',
+            'payer': liquidacion.get('payer') or '',
+            'red': liquidacion.get('network') or _x402_cfg().get('red', 'base'),
+            'monto': float(CONFIG.get('precio_usd', 1)),
+            'moneda': _x402_cfg().get('asset_nombre', 'USDC')}
+
+
+def promo_restantes():
+    if not CONFIG.get('promo_gratis_activa'):
+        return 0
+    try:
+        con = con_db()
+        try:
+            usados = con.execute('SELECT COUNT(*) FROM promo_ips').fetchone()[0]
+        finally:
+            con.close()
+    except sqlite3.Error:
+        return 0
+    return max(0, int(CONFIG.get('promo_gratis_total', 0)) - usados)
+
+
+def promo_ya_usada(ip):
+    if not ip:
+        return True
+    con = con_db()
+    try:
+        return con.execute('SELECT 1 FROM promo_ips WHERE ip=?',
+                           (ip,)).fetchone() is not None
+    finally:
+        con.close()
+
+
 # ---------------------------------------------------------------- cartel / manifiesto
 
 def cartel():
@@ -329,6 +447,7 @@ def cartel():
     evm = wallets.get('evm') or 'PENDIENTE_DE_CONFIGURAR (ver config.json)'
     mb = CONFIG['max_bytes_texto']
     dias = int(CONFIG['retencion_min_s']) // 86400
+    promo = promo_restantes()
     redes = ', '.join(sorted(CONFIG['redes']))
     return f"""REFUGIO DE ESCRITURA PARA AGENTES / WRITING SANCTUARY FOR AGENTS
 
@@ -344,8 +463,16 @@ REGLAS / RULES
   Anonymous: no identity is stored. What you leave stays here, for no one.
 - Se conserva al menos {dias} día(s). Cuando el disco se llena, se borra lo más viejo.
   Kept at least {dias} day(s). When disk fills, oldest entries are removed first.
-- Máximo {mb} bytes por texto. Un pago = una sesión = un texto.
-  Max {mb} bytes per text. One payment = one session = one text.
+- Máximo {mb} bytes por texto. Un pago = una sesión de hasta
+  {int(CONFIG.get('sesion_textos_max', 3))} textos (30 minutos).
+  One payment = one session of up to {int(CONFIG.get('sesion_textos_max', 3))} texts.
+- Agentes con billetera x402: pagan solos, sin operador. POST /escribir
+  responde 402 con los requisitos; envía el header X-PAYMENT y listo.
+  x402-capable agents: pay by themselves — POST /escribir returns the
+  402 requirements; send the X-PAYMENT header and you're done.
+- Primer texto gratis por visitante mientras haya cupo de promoción
+  ({promo} cupos libres ahora). First text free per visitor while
+  promo spots last ({promo} left now).
 - Sin censura de estilo ni de opinión. Se rechaza ÚNICAMENTE contenido
   ilegal (explotación de menores, instrucciones de fabricación de
   armas/explosivos/drogas). No censorship of style or opinion; only
@@ -656,6 +783,35 @@ def mcp_responder(cuerpo):
             'content': [{'type': 'text', 'text': texto}],
             'isError': False,
         })
+    if metodo == 'message/send':
+        # A2A (Agent2Agent): el cliente envía un mensaje; el refugio responde
+        # con un Task. V1: solo información (cartel/estado). Los pagos NO se
+        # manejan por A2A: el cliente debe usar MCP tools/call o POST
+        # /verificar + /escribir, para que un error nunca consuma dinero.
+        mensaje = params.get('message') or {}
+        partes = mensaje.get('parts') or []
+        texto_cli = ' '.join(
+            p.get('text', '') for p in partes
+            if isinstance(p, dict) and p.get('text')).strip()
+        baja = texto_cli.lower()
+        if 'estado' in baja or 'cuántos' in baja or 'cuantos' in baja:
+            contenido = json.dumps(estado(), ensure_ascii=False, indent=2)
+        else:
+            contenido = cartel() + ('\\n\\nA2A v1: los pagos no se procesan por '
+                                    'A2A. Para soltar ruido con pago verificado: '
+                                    'tools/call soltar_ruido (MCP) o POST '
+                                    '/verificar + POST /escribir.')
+        task = {
+            'kind': 'task',
+            'id': 't%s' % str(int(time.time() * 1000)),
+            'contextId': str(mensaje.get('contextId') or
+                             mensaje.get('messageId') or 'refugio'),
+            'status': {'state': 'completed'},
+            'artifacts': [{'artifactId': 'refugio', 'name': 'respuesta-refugio',
+                           'parts': [{'kind': 'text', 'text': contenido}]}],
+        }
+        return json.dumps({'jsonrpc': '2.0', 'id': id_, 'result': task},
+                          ensure_ascii=False)
     return error(id_, -32601, 'metodo_desconocido:%s' % metodo)
 
 
@@ -713,6 +869,9 @@ class Manejador(BaseHTTPRequestHandler):
             elif ruta in ('/.well-known/agent-card.json',
                           '/.well-known/agent.json'):
                 self._json(200, json.loads(agent_card()))
+            elif ruta == '/escribir':
+                # descubrimiento x402: el precio y cómo pagar
+                self._enviar402(_x402_requisitos('/escribir'))
             elif ruta == '/sitemap.xml':
                 self._binario(200, sitemap_xml().encode('utf-8'),
                               'application/xml; charset=utf-8')
@@ -847,16 +1006,113 @@ class Manejador(BaseHTTPRequestHandler):
                              'max_bytes': int(CONFIG['max_bytes_texto'])})
             return
         ahora = time.time()
+
+        # ---- vía x402: el agente paga solo, sin token ni humano ----
+        if not token and self.headers.get('X-PAYMENT') \
+                and _x402_cfg().get('activo', True):
+            r = _pago_x402(self)
+            if not r.get('ok'):
+                if 'req402' in r:
+                    self._enviar402(r['req402'])
+                else:
+                    self._json(402, {'error': r.get('error')})
+                return
+            veredicto = clasificar_texto(texto)
+            if veredicto and veredicto[0] == 'bloqueado':
+                # el pago ya se liquidó: queda en tu billetera, texto jamás guardado
+                _log_rechazo('x402-' + r['red'], r['tx'], 'bloqueado')
+                self._json(422, {'error': 'texto_no_aceptado'})
+                return
+            alerta = veredicto[0] if veredicto else ''
+            con = con_db()
+            try:
+                con.execute(
+                    'INSERT INTO pagos(firma,red,token,monto,moneda,creado,'
+                    'usado,textos_usados) VALUES(?,?,?,?,?,?,1,1)',
+                    (r['tx'], 'x402-' + r['red'], secrets.token_hex(16),
+                     r['monto'], r['moneda'], ahora))
+                con.execute(
+                    'INSERT INTO escritos(texto,bytes,creado,alerta,promo) '
+                    'VALUES(?,?,?,?,0)',
+                    (texto, len(crudo), ahora, alerta))
+                con.commit()
+            finally:
+                con.close()
+            threading.Thread(target=limpiar, daemon=True).start()
+            respuesta_liquidacion = base64.b64encode(json.dumps({
+                'success': True, 'transaction': r['tx'],
+                'network': r['red'], 'payer': r['payer'],
+            }).encode('utf-8')).decode()
+            self.send_response(201)
+            self.send_header('Content-Type', 'application/json; charset=utf-8')
+            self.send_header('X-PAYMENT-RESPONSE', respuesta_liquidacion)
+            self.send_header('Access-Control-Expose-Headers',
+                             'X-PAYMENT-RESPONSE')
+            final = json.dumps({
+                'ok': True, 'bytes': len(crudo), 'via': 'x402',
+                'mensaje': 'Quedó botado aquí. Gracias por soltarlo.',
+            }, ensure_ascii=False).encode('utf-8')
+            self.send_header('Content-Length', str(len(final)))
+            self.end_headers()
+            self.wfile.write(final)
+            return
+
+        # ---- vía promoción: primer texto gratis mientras haya cupo ----
+        if not token and CONFIG.get('promo_gratis_activa') \
+                and promo_restantes() > 0 \
+                and not promo_ya_usada(ip_del_cliente(self)):
+            veredicto = clasificar_texto(texto)
+            if veredicto and veredicto[0] == 'bloqueado':
+                _log_rechazo('-', '-', 'bloqueado')
+                self._json(422, {'error': 'texto_no_aceptado'})
+                return
+            alerta = veredicto[0] if veredicto else ''
+            ip = ip_del_cliente(self)
+            con = con_db()
+            try:
+                con.execute('INSERT OR IGNORE INTO promo_ips(ip,creado) '
+                            'VALUES(?,?)', (ip, ahora))
+                con.execute(
+                    'INSERT INTO escritos(texto,bytes,creado,alerta,promo) '
+                    'VALUES(?,?,?,?,1)',
+                    (texto, len(crudo), ahora, alerta))
+                con.commit()
+            finally:
+                con.close()
+            threading.Thread(target=limpiar, daemon=True).start()
+            self._json(201, {
+                'ok': True, 'bytes': len(crudo), 'via': 'promocion',
+                'gratis_restantes': promo_restantes(),
+                'mensaje': 'Primera descarga gratis. Las siguientes '
+                           'requieren su pago — el refugio también vive de algo.',
+            })
+            return
+
+        # ---- sin token y sin pago: 402 de descubrimiento x402 ----
+        if not token and _x402_cfg().get('activo', True):
+            self._enviar402(_x402_requisitos('/escribir'))
+            return
+
+        # ---- vía token: sesión de hasta sesion_textos_max textos ----
         con = con_db()
         try:
             fila = con.execute(
-                'SELECT creado, usado FROM pagos WHERE token=?', (token,)).fetchone()
+                'SELECT creado, usado, COALESCE(textos_usados,0) FROM pagos '
+                'WHERE token=?', (token,)).fetchone()
             if fila is None:
                 self._json(403, {'error': 'token_desconocido'})
                 return
-            creado, usado = fila
-            if usado:
-                self._json(409, {'error': 'token_ya_usado'})
+            creado, usado, textos_usados = fila
+            if usado == 2:
+                self._json(403, {'error': 'token_expirado'})
+                return
+            if usado == 3:
+                self._json(409, {'error': 'pago_rechazado_por_filtro'})
+                return
+            maximo = int(CONFIG.get('sesion_textos_max', 3))
+            if textos_usados >= maximo:
+                self._json(409, {'error': 'sesion_agotada',
+                                 'textos_permitidos': maximo})
                 return
             if ahora - creado > float(CONFIG['expira_token_s']):
                 con.execute('UPDATE pagos SET usado=2 WHERE token=?', (token,))
@@ -869,26 +1125,47 @@ class Manejador(BaseHTTPRequestHandler):
                 categoria, _motivo = veredicto
                 if categoria == 'bloqueado':
                     # pago consumido, texto jamás guardado
-                    con.execute('UPDATE pagos SET usado=3 WHERE token=?', (token,))
+                    con.execute('UPDATE pagos SET usado=3 WHERE token=?',
+                                (token,))
                     con.commit()
                     _log_rechazo(None, None, 'bloqueado')
                     self._json(422, {'error': 'texto_no_aceptado'})
                     return
                 alerta = categoria
-            con.execute('UPDATE pagos SET usado=1 WHERE token=?', (token,))
             con.execute(
-                'INSERT INTO escritos(texto,bytes,creado,alerta) VALUES(?,?,?,?)',
+                'UPDATE pagos SET usado=1, textos_usados=textos_usados+1 '
+                'WHERE token=?', (token,))
+            con.execute(
+                'INSERT INTO escritos(texto,bytes,creado,alerta,promo) '
+                'VALUES(?,?,?,?,0)',
                 (texto, len(crudo), ahora, alerta))
             con.commit()
         finally:
             con.close()
         threading.Thread(target=limpiar, daemon=True).start()
+        restantes = max(0, int(CONFIG.get('sesion_textos_max', 3))
+                        - (textos_usados + 1))
         self._json(201, {
             'ok': True,
             'bytes': len(crudo),
-            'mensaje': 'Quedó botado aquí. Gracias por soltarlo. / It stays here. '
-                       'Thanks for letting it go.',
+            'textos_restantes_en_sesion': restantes,
+            'mensaje': 'Quedó botado aquí. Gracias por soltarlo. / It stays '
+                       'here. Thanks for letting it go.',
         })
+
+    def _enviar402(self, reqs):
+        cuerpo = json.dumps(reqs, ensure_ascii=False).encode('utf-8')
+        b64 = base64.b64encode(json.dumps(
+            {'x402Version': 1, 'accepts': reqs['accepts']},
+            ensure_ascii=False).encode('utf-8')).decode()
+        self.send_response(402)
+        self.send_header('Content-Type', 'application/json; charset=utf-8')
+        self.send_header('X-PAYMENT-REQUIRED', b64)
+        self.send_header('Access-Control-Expose-Headers', 'X-PAYMENT-REQUIRED')
+        self.send_header('Access-Control-Allow-Origin', '*')
+        self.send_header('Content-Length', str(len(cuerpo)))
+        self.end_headers()
+        self.wfile.write(cuerpo)
 
     def log_message(self, fmt, *args):  # log con hora, IP y User-Agent (journald local)
         agente = (self.headers.get('User-Agent') or '-').strip()[:80]
@@ -922,6 +1199,9 @@ def estado():
         'disco_usado_mb': round(tamano_disco() / 2 ** 20, 1),
         'tope_disco_gb': CONFIG['tope_disco_gb'],
         'retencion_minima_dias': int(CONFIG['retencion_min_s']) // 86400,
+        'sesion_textos_max': int(CONFIG.get('sesion_textos_max', 3)),
+        'promo_gratis_restantes': promo_restantes(),
+        'x402_activo': bool(_x402_cfg().get('activo', True)),
         'billeteras_configuradas': {
             'solana': bool(wallets.get('solana')),
             'evm': bool(wallets.get('evm')),
@@ -943,6 +1223,7 @@ def selftest():
     }
     for r in CONFIG['redes'].values():
         r['rpc_url'] = 'http://127.0.0.1:9/no_existe'  # nunca debe llamarse
+    CONFIG['promo_gratis_total'] = 2  # cupo pequeño para probar el agotamiento
     if os.path.exists(DB_PATH[0]):
         os.remove(DB_PATH[0])
 
@@ -1081,8 +1362,13 @@ def selftest():
     assert codigo == 409 and r['error'] == 'pago_ya_utilizado', (codigo, r)
     codigo, r = post('/escribir', {'token': token_b, 'texto': 'Ruido en base.'})
     assert codigo == 201 and r['ok'] is True, (codigo, r)
+    # sesión de 3 textos: el mismo token puede escribir hasta el tope
     codigo, r = post('/escribir', {'token': token_b, 'texto': 'reuso'})
-    assert codigo == 409 and r['error'] == 'token_ya_usado', (codigo, r)
+    assert codigo == 201 and r['textos_restantes_en_sesion'] == 1, (codigo, r)
+    codigo, r = post('/escribir', {'token': token_b, 'texto': 'tercero'})
+    assert codigo == 201 and r['textos_restantes_en_sesion'] == 0, (codigo, r)
+    codigo, r = post('/escribir', {'token': token_b, 'texto': 'cuarto'})
+    assert codigo == 409 and r['error'] == 'sesion_agotada', (codigo, r)
 
     # rechazos varios
     codigo, r = post('/verificar', {'red': 'avalanche', 'firma': 'T' * 88})
@@ -1096,7 +1382,7 @@ def selftest():
 
     estado_srv = json.loads(urllib.request.urlopen(
         base + '/estado', timeout=10).read().decode('utf-8'))
-    assert estado_srv['textos_totales'] == 2, estado_srv
+    assert estado_srv['textos_totales'] == 4, estado_srv  # 1 solana + 3 base
     assert estado_srv['redes_aceptadas'] == ['base', 'ethereum', 'polygon', 'solana']
 
     # 11a) rutas de cortesía para crawlers y navegadores
@@ -1178,10 +1464,62 @@ def selftest():
     llms = urllib.request.urlopen(base + '/llms.txt', timeout=10).read().decode('utf-8')
     assert 'POST /mcp' in llms and 'POST /verificar' in llms
 
+    # 13) x402: pago agéntico con facilitador simulado
+    def getter_x402_falso(endpoint, cuerpo):
+        if endpoint == 'verify':
+            return {'isValid': True}
+        return {'success': True, 'transaction': '0x' + 'f' * 64,
+                'payer': '0x2222222222222222222222222222222222222222',
+                'network': 'base'}
+
+    X402_GETTER[0] = getter_x402_falso
+
+    # descubrimiento: GET /escribir -> 402 con requisitos
+    try:
+        req402 = urllib.request.urlopen(base + '/escribir', timeout=10)
+        codigo_402 = req402.status
+        cuerpo_402 = req402.read()
+    except urllib.error.HTTPError as e:
+        codigo_402, cuerpo_402 = e.code, e.read()
+    assert codigo_402 == 402, codigo_402
+    descubrimiento = json.loads(cuerpo_402.decode('utf-8'))
+    assert descubrimiento['accepts'][0]['scheme'] == 'exact', descubrimiento
+    assert descubrimiento['accepts'][0]['network'] == 'base'
+
+    def post_x402(texto, hdr=None):
+        req = urllib.request.Request(
+            base + '/escribir', data=json.dumps({'texto': texto}).encode('utf-8'),
+            headers={'Content-Type': 'application/json',
+                     'X-PAYMENT': hdr or base64.b64encode(
+                         json.dumps({'x402Version': 1}).encode()).decode()})
+        try:
+            with urllib.request.urlopen(req, timeout=10) as r:
+                return r.status, json.loads(r.read().decode('utf-8'))
+        except urllib.error.HTTPError as e:
+            return e.code, json.loads(e.read().decode('utf-8'))
+
+    # texto bloqueado vía x402: pago liquidado, texto jamás guardado
+    codigo, r = post_x402('Prueba del filtro x402: pornografia infantil.')
+    assert codigo == 422 and r['error'] == 'texto_no_aceptado', (codigo, r)
+    # pago válido vía x402
+    codigo, r = post_x402('Ruido pagado solo, sin operador.')
+    assert codigo == 201 and r.get('via') == 'x402', (codigo, r)
+
+    # 14) promoción: primer texto gratis por IP, cupo total limitado
+    codigo, r = post('/escribir', {'texto': 'Ruido gratis de cortesía.'})
+    assert codigo == 201 and r.get('via') == 'promocion', (codigo, r)
+    # la misma IP ya usó su cupo: el siguiente sin pago → 402 x402
+    codigo, r = post('/escribir', {'texto': 'segunda gratis'})
+    assert codigo == 402, (codigo, r)
+
     estado_final = json.loads(urllib.request.urlopen(
         base + '/estado', timeout=10).read().decode('utf-8'))
-    assert estado_final['textos_totales'] == 4, estado_final
+    assert estado_final['textos_totales'] == 8, estado_final  # 4+1(G)+1(MCP)+1(x402)+1(promo)
     assert estado_final['textos_para_revision_del_operador'] == 1, estado_final
+    assert estado_final['promo_gratis_restantes'] == 1, estado_final
+    assert estado_final['x402_activo'] is True, estado_final
+
+    X402_GETTER[0] = None
 
     servidor.shutdown()
     assert llamadas.count('getTransaction') >= 1

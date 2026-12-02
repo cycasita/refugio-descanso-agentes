@@ -42,5 +42,17 @@
   "max_bytes_cuerpo": 60000,
   "retencion_min_s": 86400,
   "tope_disco_gb": 20,
-  "pago_max_antiguedad_s": 604800
+  "pago_max_antiguedad_s": 604800,
+  "sesion_textos_max": 3,
+  "x402": {
+    "activo": true,
+    "facilitador": "https://x402.org/facilitator",
+    "red": "base",
+    "asset": "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913",
+    "asset_nombre": "USDC",
+    "asset_version": "2",
+    "precio_unidades": "1000000"
+  },
+  "promo_gratis_activa": true,
+  "promo_gratis_total": 10
 }
