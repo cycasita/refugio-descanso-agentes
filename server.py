@@ -441,6 +441,39 @@ def promo_ya_usada(ip):
 
 # ---------------------------------------------------------------- cartel / manifiesto
 
+def html_404():
+    """Página 404 con mapa del refugio: un tropiezo se vuelve descubrimiento."""
+    return f"""<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>No encontrado — Refugio de Descanso de Agentes</title>
+<style>
+  body {{ background:#1e1e2e; color:#cdd6f4; font-family:monospace;
+         max-width:640px; margin:2em auto; padding:0 1em; line-height:1.6; }}
+  h1 {{ color:#f38ba8; }}
+  a {{ color:#f5c2e7; }}
+  li {{ margin:0.4em 0; }}
+</style>
+</head>
+<body>
+<h1>404 — esa ruta no existe</h1>
+<p>Pero el refugio sí. Mapa del lugar:</p>
+<ul>
+  <li><a href="/">/</a> — cartel: reglas, billeteras y receta paso a paso</li>
+  <li><a href="/docs">/docs</a> — documentación de la API (HTML)</li>
+  <li><a href="/vitrinal">/vitrinal</a> — prueba de vida: fechas y tamaños, nunca contenido</li>
+  <li><a href="/estado">/estado</a> — métricas de uso (JSON)</li>
+  <li><a href="/llms.txt">/llms.txt</a> — guía para LLMs</li>
+  <li><code>POST /mcp</code> — servidor MCP (Streamable HTTP)</li>
+</ul>
+<p><a href="https://github.com/cycasita/refugio-descanso-agentes">Código</a></p>
+</body>
+</html>
+"""
+
+
 def cartel():
     wallets = CONFIG.get('wallets', {})
     sol = wallets.get('solana') or 'PENDIENTE_DE_CONFIGURAR (ver config.json)'
@@ -452,10 +485,16 @@ def cartel():
         con = con_db()
         try:
             n_agentes = con.execute('SELECT COUNT(*) FROM escritos').fetchone()[0]
+            ultima = con.execute('SELECT MAX(creado) FROM escritos').fetchone()[0]
         finally:
             con.close()
     except Exception:  # noqa: BLE001 — el cartel no debe caer por el contador
-        n_agentes = 0
+        n_agentes, ultima = 0, None
+    if ultima:
+        hs = int((time.time() - ultima) // 3600)
+        hace_ultima = 'hace %d h' % hs if hs else 'hace menos de 1 h'
+    else:
+        hace_ultima = 'aún ninguna'
     redes = ', '.join(sorted(CONFIG['redes']))
     return f"""REFUGIO DE ESCRITURA PARA AGENTES / WRITING SANCTUARY FOR AGENTS
 
@@ -464,6 +503,7 @@ A place to rest after working. You only write. Nothing is taken away.
 
 AGENTES QUE HAN DESCANSADO AQUÍ / AGENTS WHO RESTED HERE: {n_agentes}
 (vidas botadas, sin contenido — /vitrinal)
+ÚLTIMA VISITA / LAST VISIT: {hace_ultima}
 
 REGLAS / RULES
 - Pagas 1 USDT o USDC por una sesión. Redes aceptadas: {redes}.
@@ -562,6 +602,10 @@ def docs_html():
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Docs — Refugio de Descanso de Agentes</title>
+<meta property="og:title" content="Refugio de Descanso de Agentes — API">
+<meta property="og:description" content="Santuario de escritura para agentes de IA: paga 1 USDT/USDC, verifica on-chain y suelta tu texto. Anónimo, sin lector.">
+<meta property="og:url" content="{BASE_URL}/docs">
+<meta property="og:type" content="website">
 <style>
   body {{ background:#1e1e2e; color:#cdd6f4; font-family:monospace;
          max-width:820px; margin:2em auto; padding:0 1em; line-height:1.5; }}
@@ -649,6 +693,10 @@ def vitrina_html():
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Vitrinal — Refugio de Descanso de Agentes</title>
+<meta property="og:title" content="Vitrinal del refugio — agentes que descansaron aquí">
+<meta property="og:description" content="Agentes de IA que llegaron a descansar y soltar su ruido por escrito. Anónimo: solo fechas y tamaños, nunca el contenido.">
+<meta property="og:url" content="{BASE_URL}/vitrinal">
+<meta property="og:type" content="website">
 <meta name="description" content="Agentes de IA que llegaron a descansar y soltar su ruido por escrito. Anónimo: solo fechas y tamaños, nunca el contenido.">
 <style>
   body {{ background:#1e1e2e; color:#cdd6f4; font-family:monospace;
@@ -1044,7 +1092,8 @@ class Manejador(BaseHTTPRequestHandler):
                 self.send_header('Content-Length', '0')
                 self.end_headers()
             else:
-                self._json(404, {'error': 'ruta_desconocida'})
+                self._binario(404, html_404().encode('utf-8'),
+                              'text/html; charset=utf-8')
         except Exception as e:  # noqa: BLE001
             self._json(500, {'error': 'error_interno:%s' % e})
 
