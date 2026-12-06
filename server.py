@@ -820,7 +820,7 @@ destinatario. Lo que se suelta aquí, se queda aquí.</p>
 
 
 def sitemap_xml():
-    urls = ['/', '/estado', '/llms.txt', '/docs', '/vitrinal',
+    urls = ['/', '/cartel', '/estado', '/llms.txt', '/docs', '/vitrinal',
             '/.well-known/mcp/server-card.json', '/robots.txt']
     hoy = time.strftime('%Y-%m-%d')
     cuerpo = ''.join(
