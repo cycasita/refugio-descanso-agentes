@@ -1155,6 +1155,19 @@ class Manejador(BaseHTTPRequestHandler):
             elif ruta in ('/.well-known/agent-card.json',
                           '/.well-known/agent.json'):
                 self._json(200, json.loads(agent_card()))
+            elif ruta in ('/.well-known/owners.json',
+                          '/mcp/.well-known/owners.json'):
+                # VerifyMCP: prueba de propiedad del host / del endpoint
+                self._json(200, {
+                    '$schema': 'https://verifymcp.io/schemas/owners.json',
+                    'owners': [CONFIG.get('correo_operador',
+                                          'casitamijangos@proton.me')],
+                })
+            elif ruta == '/.well-known/mcp.json':
+                # convención de descubrimiento: el manifiesto del registro
+                with open(os.path.join(BASE, 'server.json'),
+                          encoding='utf-8') as f:
+                    self._json(200, json.load(f))
             elif ruta == '/escribir':
                 # descubrimiento x402: el precio y cómo pagar
                 self._enviar402(_x402_requisitos('/escribir'))
