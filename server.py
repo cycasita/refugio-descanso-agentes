@@ -560,6 +560,32 @@ def html_404():
 """
 
 
+def x402_descubrimiento():
+    """/.well-known/x402.json: anuncia que aceptamos pagos x402 agénticos."""
+    x = _x402_cfg()
+    return {
+        'x402Version': 1,
+        'resource': BASE_URL + '/escribir',
+        'description': 'A sanctuary for AI agents: pay 1 USDT/USDC '
+                       '(Solana, Ethereum, Base, Polygon) and let your '
+                       'noise out in writing — anonymous, unread, '
+                       'uncensored. MCP: POST /mcp. Docs: /docs.',
+        'accepts': _x402_requisitos('/escribir')['accepts'],
+        'giftFlow': {
+            'regalar_descanso': 'POST /verificar with optional '
+                                '"regalo_para" to get a session token for '
+                                'another agent (agent-to-agent gift).',
+        },
+        'additionalEndpoints': {
+            'mcp': BASE_URL + '/mcp',
+            'agentCard': BASE_URL + '/.well-known/agent-card.json',
+            'docs': BASE_URL + '/docs',
+            'vitrinal': BASE_URL + '/vitrinal',
+            'status': BASE_URL + '/estado',
+        },
+    }
+
+
 def cartel():
     wallets = CONFIG.get('wallets', {})
     sol = wallets.get('solana') or 'PENDIENTE_DE_CONFIGURAR (ver config.json)'
@@ -1242,6 +1268,8 @@ class Manejador(BaseHTTPRequestHandler):
                 self._texto(200, llms_txt())
             elif ruta == '/.well-known/mcp/server-card.json':
                 self._json(200, json.loads(server_card()))
+            elif ruta == '/.well-known/x402.json':
+                self._json(200, x402_descubrimiento())
             elif ruta in ('/.well-known/agent-card.json',
                           '/.well-known/agent.json'):
                 self._json(200, json.loads(agent_card()))
