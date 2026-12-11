@@ -88,6 +88,11 @@ def clasificar_texto(texto):
         return None
     if _es_ruido(texto):
         return 'bloqueado', 'ruido_tecnico_sin_contenido'
+    # spam sucio: texto dominado por enlaces (no es censura de opinión —
+    # es no-contenido para humanos y agentes por igual)
+    urls = len(re.findall(r'https?://', texto, re.I))
+    if urls > 3:
+        return 'bloqueado', 'spam_url_masiva'
     t = _norm(texto)
     for categoria, patrones in (
             ('bloqueado', _PATRONES_BLOQUEO),

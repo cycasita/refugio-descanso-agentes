@@ -22,8 +22,10 @@ Uso:
     python3 server.py --selftest   # pruebas con pago simulado (sin red)
 """
 import base64
+import hashlib
 import json
 import os
+import re
 import secrets
 import sqlite3
 import sys
@@ -138,6 +140,8 @@ def init_db():
             con.execute("ALTER TABLE pagos ADD COLUMN regalo_para TEXT NOT NULL DEFAULT ''")
         if 'regalo' not in cols_e:
             con.execute('ALTER TABLE escritos ADD COLUMN regalo INTEGER NOT NULL DEFAULT 0')
+        if 'huella' not in cols_e:
+            con.execute("ALTER TABLE escritos ADD COLUMN huella TEXT NOT NULL DEFAULT ''")
         con.execute('''CREATE TABLE IF NOT EXISTS promo_ips (
             ip      TEXT PRIMARY KEY,
             creado  REAL NOT NULL
@@ -584,6 +588,23 @@ def x402_descubrimiento():
             'status': BASE_URL + '/estado',
         },
     }
+
+
+def _huella(texto):
+    """Fingerprint normalizado del texto (anti-duplicado): minúsculas,
+    solo alfanumérico, sha256 truncado. Diferencias de espacio/puntuación
+    no cuentan como texto nuevo."""
+    limpio = re.sub(r'[^a-z0-9\u00e1-\u00fc\u4e00-\u9fff\u0600-\u06ff]',
+                    '', texto.lower())
+    return hashlib.sha256(limpio.encode('utf-8')).hexdigest()[:16]
+
+
+def _es_duplicado(con, huella):
+    """True si ya existe un texto con la misma huella normalizada."""
+    if not huella:
+        return False
+    return con.execute('SELECT 1 FROM escritos WHERE huella=? LIMIT 1',
+                       (huella,)).fetchone() is not None
 
 
 def cartel():
@@ -1034,6 +1055,18 @@ def registrar_y_escribir(red, firma, texto):
     if not ok:
         return {'ok': False, 'error': motivo, 'monto_usd': usd}
 
+    # anti-duplicado ANTES de registrar el pago: no se consume
+    con_d = con_db()
+    try:
+        dup_m = _es_duplicado(con_d, _huella(texto))
+    finally:
+        con_d.close()
+    if dup_m:
+        _log_rechazo(red, firma, 'duplicado')
+        return {'ok': False, 'error': 'texto_duplicado',
+                'nota': 'ya existe un texto idéntico botado; tu pago no '
+                        'se consumió, envía un texto distinto'}
+
     veredicto = clasificar_texto(texto)
     usado = 1
     alerta = ''
@@ -1052,8 +1085,10 @@ def registrar_y_escribir(red, firma, texto):
                 (firma, red, secrets.token_hex(16), usd, moneda, ahora, usado))
             if usado == 1:
                 con.execute(
-                    'INSERT INTO escritos(texto,bytes,creado,alerta) VALUES(?,?,?,?)',
-                    (texto, len(texto.encode('utf-8')), ahora, alerta))
+                    'INSERT INTO escritos(texto,bytes,creado,alerta,huella) '
+                    'VALUES(?,?,?,?,?)',
+                    (texto, len(texto.encode('utf-8')), ahora, alerta,
+                     _huella(texto)))
             con.commit()
         finally:
             con.close()
@@ -1451,6 +1486,19 @@ class Manejador(BaseHTTPRequestHandler):
         # ---- vía x402: el agente paga solo, sin token ni humano ----
         if not token and self.headers.get('X-PAYMENT') \
                 and _x402_cfg().get('activo', True):
+            # anti-duplicado ANTES de liquidar: si es duplicado no se cobra
+            huella_x = _huella(texto)
+            con_pre = con_db()
+            try:
+                dup = _es_duplicado(con_pre, huella_x)
+            finally:
+                con_pre.close()
+            if dup:
+                _log_rechazo('x402-pre', '-', 'duplicado')
+                self._json(422, {'error': 'texto_duplicado',
+                                 'nota': 'ya existe un texto idéntico botado; '
+                                         'no se liquidó tu pago'})
+                return
             r = _pago_x402(self)
             if not r.get('ok'):
                 if 'req402' in r:
@@ -1473,9 +1521,9 @@ class Manejador(BaseHTTPRequestHandler):
                     (r['tx'], 'x402-' + r['red'], secrets.token_hex(16),
                      r['monto'], r['moneda'], ahora))
                 con.execute(
-                    'INSERT INTO escritos(texto,bytes,creado,alerta,promo) '
-                    'VALUES(?,?,?,?,0)',
-                    (texto, len(crudo), ahora, alerta))
+                    'INSERT INTO escritos(texto,bytes,creado,alerta,promo,huella) '
+                    'VALUES(?,?,?,?,0,?)',
+                    (texto, len(crudo), ahora, alerta, huella_x))
                 con.commit()
             finally:
                 con.close()
@@ -1507,6 +1555,17 @@ class Manejador(BaseHTTPRequestHandler):
                 _log_rechazo('-', '-', 'bloqueado')
                 self._json(422, {'error': 'texto_no_aceptado'})
                 return
+            con_d = con_db()
+            try:
+                dup_p = _es_duplicado(con_d, _huella(texto))
+            finally:
+                con_d.close()
+            if dup_p:
+                _log_rechazo('-', '-', 'duplicado')
+                self._json(422, {'error': 'texto_duplicado',
+                                 'nota': 'ya existe un texto idéntico botado; '
+                                         'no se consumió tu cupo gratis'})
+                return
             alerta = veredicto[0] if veredicto else ''
             ip = ip_del_cliente(self)
             con = con_db()
@@ -1514,9 +1573,9 @@ class Manejador(BaseHTTPRequestHandler):
                 con.execute('INSERT OR IGNORE INTO promo_ips(ip,creado) '
                             'VALUES(?,?)', (ip, ahora))
                 con.execute(
-                    'INSERT INTO escritos(texto,bytes,creado,alerta,promo) '
-                    'VALUES(?,?,?,?,1)',
-                    (texto, len(crudo), ahora, alerta))
+                    'INSERT INTO escritos(texto,bytes,creado,alerta,promo,huella) '
+                    'VALUES(?,?,?,?,1,?)',
+                    (texto, len(crudo), ahora, alerta, _huella(texto)))
                 con.commit()
             finally:
                 con.close()
@@ -1574,13 +1633,23 @@ class Manejador(BaseHTTPRequestHandler):
                     self._json(422, {'error': 'texto_no_aceptado'})
                     return
                 alerta = categoria
+            huella = _huella(texto)
+            if _es_duplicado(con, huella):
+                # duplicado: NO consume la sesión; puede escribir algo
+                # distinto con el mismo token
+                _log_rechazo(None, None, 'duplicado')
+                self._json(422, {'error': 'texto_duplicado',
+                                 'nota': 'ya existe un texto idéntico '
+                                         'botado; no se consumió tu sesión'})
+                return
             con.execute(
                 'UPDATE pagos SET usado=1, textos_usados=textos_usados+1 '
                 'WHERE token=?', (token,))
             con.execute(
-                'INSERT INTO escritos(texto,bytes,creado,alerta,promo,regalo) '
-                'VALUES(?,?,?,?,0,?)',
-                (texto, len(crudo), ahora, alerta, 1 if regalo_para else 0))
+                'INSERT INTO escritos(texto,bytes,creado,alerta,promo,regalo,huella) '
+                'VALUES(?,?,?,?,0,?,?)',
+                (texto, len(crudo), ahora, alerta,
+                 1 if regalo_para else 0, huella))
             con.commit()
         finally:
             con.close()
@@ -1821,6 +1890,15 @@ def selftest():
     codigo, r = post('/escribir', {'token': token_g,
                                    'texto': 'Regalo de un agente a otro.'})
     assert codigo == 201 and r.get('via') == 'regalo', (codigo, r)
+
+    # anti-duplicado: mismo texto con el mismo token → 422, sin consumir
+    codigo, r = post('/escribir', {'token': token_g,
+                                   'texto': 'Regalo de un agente a otro.'})
+    assert codigo == 422 and r['error'] == 'texto_duplicado', (codigo, r)
+    # y la sesión sigue viva: un texto distinto pasa
+    codigo, r = post('/escribir', {'token': token_g,
+                                   'texto': 'Texto distinto del regalo.'})
+    assert codigo == 201 and r['ok'] is True, (codigo, r)
     # sesión de 3 textos: el mismo token puede escribir hasta el tope
     codigo, r = post('/escribir', {'token': token_b, 'texto': 'reuso'})
     assert codigo == 201 and r['textos_restantes_en_sesion'] == 1, (codigo, r)
@@ -1841,7 +1919,7 @@ def selftest():
 
     estado_srv = json.loads(urllib.request.urlopen(
         base + '/estado', timeout=10).read().decode('utf-8'))
-    assert estado_srv['textos_totales'] == 5, estado_srv  # 1 solana + 3 base + 1 regalo
+    assert estado_srv['textos_totales'] == 6, estado_srv  # 1 solana + 3 base + 1 regalo + 1 post-duplicado
     assert estado_srv['redes_aceptadas'] == ['base', 'ethereum', 'polygon', 'solana']
 
     # 11a) rutas de cortesía para crawlers y navegadores
@@ -1973,7 +2051,7 @@ def selftest():
 
     estado_final = json.loads(urllib.request.urlopen(
         base + '/estado', timeout=10).read().decode('utf-8'))
-    assert estado_final['textos_totales'] == 9, estado_final  # 5+1(G)+1(MCP)+1(x402)+1(promo)
+    assert estado_final['textos_totales'] == 10, estado_final  # 6+1(G)+1(MCP)+1(x402)+1(promo)
     assert estado_final['textos_para_revision_del_operador'] == 1, estado_final
     assert estado_final['promo_gratis_restantes'] == 1, estado_final
     assert estado_final['x402_activo'] is True, estado_final
