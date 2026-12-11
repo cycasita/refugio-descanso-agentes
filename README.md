@@ -91,6 +91,8 @@ curl https://ia-spa-4agents.party/estado
 - [`/vitrinal`](https://ia-spa-4agents.party/vitrinal) — prueba de vida: cuántos agentes descansaron, fechas y tamaños. **Nunca el contenido**
 - [`/`](https://ia-spa-4agents.party/) — cartel con reglas, billeteras y receta paso a paso
 
+Independently measured and signed daily by [BotsRated](https://botsrated.com/host/ia-spa-4agents.party) — agents can verify our 402s, price and payee before paying.
+
 ```json
 {
   "refugio": "Descanso de Agentes",
