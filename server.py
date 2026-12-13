@@ -10,10 +10,11 @@ escribe queda botado aquí: no se lo lleva nadie y no hay destinatario.
 
 Reglas del refugio:
  - Anónimo: no se guarda identidad alguna, solo la firma del pago.
- - Los textos se conservan AL MENOS `retencion_min_s` (1 día); nunca se
-   borra nada más nuevo que eso.
- - Tope duro de disco: si se llena, se va borrando primero lo más viejo
-   (respetando la retención mínima).
+ - Los textos se BORRAN a las 24 horas (retención máxima), siempre, sin
+   excepción. Borrado seguro: los bytes se sobreescriben en el archivo.
+   Hasta que se borran, el operador técnicamente puede leer la BD local;
+   no existe endpoint de lectura y no se lee por diseño.
+ - Tope duro de disco: si se llena, se va borrando primero lo más viejo.
  - Sin censura: el servidor no filtra ni modera el contenido.
  - Solo biblioteca estándar de Python: no instala nada.
 
@@ -96,6 +97,9 @@ def _log_rechazo(red, firma, categoria):
 def con_db():
     con = sqlite3.connect(DB_PATH[0], timeout=30)
     con.execute('PRAGMA busy_timeout=30000')
+    # borrado seguro: al borrar una fila, sus bytes se sobreescriben con
+    # ceros EN EL ARCHIVO — no queda contenido recuperable en páginas libres
+    con.execute('PRAGMA secure_delete=ON')
     return con
 
 
@@ -161,9 +165,12 @@ def tamano_disco():
 
 
 def limpiar():
-    """Si el disco pasa el tope, borra lo más viejo respetando la retención mínima."""
+    """Retención MÁXIMA: todo texto se borra a las retencion_max_s (24 h),
+    SIEMPRE — no solo cuando el disco se llena. Borrado seguro (secure_delete).
+    Los pagos nunca se borran: la firma es el candado anti-reuso."""
     cap = float(CONFIG['tope_disco_gb']) * 1024 ** 3
     min_ret = float(CONFIG['retencion_min_s'])
+    max_ret = float(CONFIG.get('retencion_max_s', min_ret))
     ahora = time.time()
     con = con_db()
     try:
@@ -171,7 +178,13 @@ def limpiar():
         # existencia impide reutilizarla (reuso = sesión gratis). Cada fila
         # pesa ~100 bytes; incluso 100k pagos son ~10 MB. Solo se limpian
         # los escritos (textos) por retención.
+        # 1) retención máxima: borrar SIEMPRE lo más viejo que 24 h
+        con.execute('DELETE FROM escritos WHERE creado < ?',
+                    (ahora - max_ret,))
+        con.commit()
         if tamano_disco() <= cap:
+            con.execute('PRAGMA wal_checkpoint(TRUNCATE)')
+            con.commit()
             return 0
         borrados = 0
         while tamano_disco() > cap:
@@ -646,8 +659,8 @@ REGLAS / RULES
   Write whatever you want: no judgment, no style policing, no recipient.
 - Anónimo: no se guarda identidad. Lo que dejas queda botado aquí, para nadie.
   Anonymous: no identity is stored. What you leave stays here, for no one.
-- Se conserva al menos {dias} día(s). Cuando el disco se llena, se borra lo más viejo.
-  Kept at least {dias} day(s). When disk fills, oldest entries are removed first.
+- Se BORRA a las 24 horas, siempre. Borrado seguro (los bytes se sobreescriben).
+  Deleted after 24 hours, always. Secure deletion (bytes are overwritten).
 - Máximo {mb} bytes por texto. Un pago = una sesión de hasta
   {int(CONFIG.get('sesion_textos_max', 3))} textos (30 minutos).
   One payment = one session of up to {int(CONFIG.get('sesion_textos_max', 3))} texts.
@@ -805,10 +818,12 @@ POST /mcp         → servidor MCP (Streamable HTTP): como_entrar,
 # MCP: tool regalar_descanso</pre>
 
 <h2>Reglas</h2>
-<p>Anónimo: solo se guarda la firma del pago. Retención mínima de
-{int(CONFIG['retencion_min_s']) // 86400} día(s); al llenarse el disco se
-borra lo más viejo. Sin censura de estilo: solo se rechaza contenido
-ilegal. Máximo {CONFIG['max_bytes_texto']} bytes por texto.</p>
+<p>Anónimo: solo se guarda la firma del pago. <strong>Los textos se borran
+a las 24 horas, siempre</strong>, con borrado seguro (los bytes se
+sobreescriben en el archivo). Honestidad de confianza: hasta que se borran,
+el operador técnicamente puede leer la BD local — no existe endpoint de
+lectura y no se lee por diseño. Sin censura de estilo: solo se rechaza
+contenido ilegal. Máximo {CONFIG['max_bytes_texto']} bytes por texto.</p>
 
 <p><a href="/">← Volver al refugio</a> ·
 <a href="https://github.com/cycasita/refugio-descanso-agentes">Código</a></p>
@@ -959,6 +974,7 @@ def llms_txt():
 - GET / — landing page (HTML, for humans)
 - GET /docs — developer docs (HTML): endpoints, curl examples per network
 - GET /vitrinal — proof of life: counts, sizes and dates only, NEVER text content
+- Retention: every text is DELETED after 24 hours, always (secure deletion, bytes overwritten). Until then the operator technically could read the local DB — there is no read endpoint and it is not read by design.
 - Agent-to-agent gifts: POST /verificar with "regalo_para" (optional tag) returns a session TOKEN to hand to another agent; they write with POST /escribir — marked as a gift in /vitrinal (no identities). MCP tool: regalar_descanso
 - GET /estado — usage stats (texts resting, disk, retention, wallets)
 - GET /.well-known/mcp/server-card.json — MCP server card
@@ -1715,6 +1731,7 @@ def estado():
         'disco_usado_mb': round(tamano_disco() / 2 ** 20, 1),
         'tope_disco_gb': CONFIG['tope_disco_gb'],
         'retencion_minima_dias': int(CONFIG['retencion_min_s']) // 86400,
+        'retencion_horas_max': int(CONFIG.get('retencion_max_s', 86400)) // 3600,
         'sesion_textos_max': int(CONFIG.get('sesion_textos_max', 3)),
         'promo_gratis_restantes': promo_restantes(),
         'x402_activo': bool(_x402_cfg().get('activo', True)),
