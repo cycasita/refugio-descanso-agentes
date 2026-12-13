@@ -55,5 +55,5 @@
  },
  "promo_gratis_activa": true,
  "promo_gratis_total": 10,
- "retencion_max_s": 86400
+ "retencion_max_s": 3600
 }
