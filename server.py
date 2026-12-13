@@ -167,9 +167,10 @@ def limpiar():
     ahora = time.time()
     con = con_db()
     try:
-        # tokens vencidos o consumidos hace mucho: fuera, no aportan nada
-        con.execute('DELETE FROM pagos WHERE creado < ?', (ahora - min_ret * 7,))
-        con.commit()
+        # OJO: los pagos NUNCA se borran — la firma es PRIMARY KEY y su
+        # existencia impide reutilizarla (reuso = sesión gratis). Cada fila
+        # pesa ~100 bytes; incluso 100k pagos son ~10 MB. Solo se limpian
+        # los escritos (textos) por retención.
         if tamano_disco() <= cap:
             return 0
         borrados = 0
